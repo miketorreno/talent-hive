@@ -1,0 +1,121 @@
+name: talent-hive
+
+x-app-environment: &app-environment
+  TH_REDIS_URL: redis://redis:6379/0
+  TH_DATABASE_URL: postgresql://talent:hive@postgres:5432/talent_hive
+  TH_S3_BUCKET: talent-hive-artifacts
+  TH_S3_ENDPOINT_URL: http://s3:4566
+  TH_S3_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  TH_GROQ_API_KEY: ${TH_GROQ_API_KEY:-}
+  TH_GOOGLE_AI_API_KEY: ${TH_GOOGLE_AI_API_KEY:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: talent
+      POSTGRES_PASSWORD: hive
+      POSTGRES_DB: talent_hive
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U talent -d talent_hive"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  s3:
+    image: localstack/localstack:3.8.1
+    environment:
+      SERVICES: s3
+      DEBUG: "0"
+      AWS_DEFAULT_REGION: us-east-1
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstackdata:/var/lib/localstack
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  s3-init:
+    image: amazon/aws-cli:latest
+    depends_on:
+      s3:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: >
+      /bin/sh -c "
+      aws --endpoint-url=http://s3:4566 s3 mb s3://talent-hive-artifacts || true;
+      exit 0;
+      "
+
+  # The bot and worker run with `docker compose --profile app up`.
+  bot:
+    build:
+      context: .
+      dockerfile: packages/bot/Dockerfile
+    profiles: ["app"]
+    environment:
+      <<: *app-environment
+      TH_TELEGRAM_TOKEN: ${TH_TELEGRAM_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+
+  worker:
+    build:
+      context: .
+      dockerfile: packages/worker/Dockerfile
+    profiles: ["app"]
+    environment:
+      <<: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+
+  # Full test/lint/typecheck suite in Docker: `docker compose --profile test run --rm tests`.
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    profiles: ["test"]
+    environment:
+      TH_TEST_DATABASE_URL: postgresql://talent:hive@postgres:5432/talent_hive_test
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  localstackdata:

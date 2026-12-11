@@ -51,7 +51,8 @@ Manager and injected into the ECS task definitions via `valueFrom`.
 
 ## Notes
 
-- **Persistence**: the app store is currently Redis-backed. RDS and S3 are
-  provisioned and reachable from ECS (security groups + `TH_S3_BUCKET` /
-  `TH_DATABASE_URL` are wired to the tasks), but the application code does not yet
-  read from PostgreSQL or S3. That socket for app-side integration is in place.
+- **Persistence**: PostgreSQL (RDS) is the canonical store; the bot and worker
+  open an asyncpg pool and apply the schema on startup. Redis backs the `arq`
+  queue, and S3 stores user-uploaded artifact files (referenced by key) when
+  `TH_S3_BUCKET` is set. RDS, ElastiCache, and S3 are wired to the ECS tasks via
+  `TH_DATABASE_URL`, `TH_REDIS_URL`, and `TH_S3_BUCKET`.

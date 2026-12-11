@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import cast
 
 import asyncpg
 from domain.application import Application, ApplicationStatus
@@ -11,6 +14,7 @@ from domain.identities import Role, User
 from domain.job import Job, JobStatus, search_terms
 from domain.profile import SeekerProfile
 
+from shared.store import Store
 from shared.store.applications import ApplicationRepository
 from shared.store.artifacts import ArtifactRepository
 from shared.store.companies import CompanyRepository
@@ -19,27 +23,63 @@ from shared.store.profiles import SeekerProfileRepository
 from shared.store.users import UserRepository
 
 from .schema import apply_schema
+from .types import PostgresConn
 
 
-class PostgresStore:
-    """Aggregate of Postgres-backed repositories sharing one connection.
+@asynccontextmanager
+async def _transaction(conn: PostgresConn) -> AsyncIterator[PostgresConn]:
+    """Run a block in a transaction on either a pool or a bare connection.
 
-    A thin container mirroring ``shared.store.Store``: the bot talks to a
-    ``Store`` of repositories; this builds that store from a single asyncpg
-    connection and ensures the schema exists.
+    ``asyncpg.Pool`` does not expose ``transaction()``; acquire a connection
+    from the pool for the duration of the block instead.
+    """
+    if isinstance(conn, asyncpg.Pool):
+        async with conn.acquire() as connection:
+            async with connection.transaction():
+                yield cast(PostgresConn, connection)
+    else:
+        async with conn.transaction():
+            yield conn
+
+
+class PostgresStore(Store):
+    """Aggregate of Postgres-backed repositories sharing one connection pool.
+
+    A drop-in replacement for ``shared.store.Store``: the bot talks to a
+    ``Store`` of repositories; this builds that store from an asyncpg pool and
+    ensures the schema exists. Use :meth:`connect` at application startup.
     """
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self.conn = conn
-        self.users: UserRepository = PostgresUserRepository(conn)
-        self.companies: CompanyRepository = PostgresCompanyRepository(conn)
-        self.jobs: JobRepository = PostgresJobRepository(conn)
-        self.profiles: SeekerProfileRepository = PostgresSeekerProfileRepository(conn)
-        self.applications: ApplicationRepository = PostgresApplicationRepository(conn)
-        self.artifacts: ArtifactRepository = PostgresArtifactRepository(conn)
+        super().__init__(
+            users=PostgresUserRepository(conn),
+            companies=PostgresCompanyRepository(conn),
+            jobs=PostgresJobRepository(conn),
+            profiles=PostgresSeekerProfileRepository(conn),
+            applications=PostgresApplicationRepository(conn),
+            artifacts=PostgresArtifactRepository(conn),
+        )
+
+    @classmethod
+    async def connect(
+        cls, database_url: str, *, min_size: int = 1, max_size: int = 10
+    ) -> PostgresStore:
+        """Open a connection pool, apply the schema, and return a ready store."""
+        pool = await asyncpg.create_pool(
+            dsn=database_url, min_size=min_size, max_size=max_size
+        )
+        store = cls(pool)
+        await store.migrate()
+        return store
 
     async def migrate(self) -> None:
         await apply_schema(self.conn)
+
+    async def close(self) -> None:
+        """Close the pool. A bare connection is closed by its owner."""
+        if isinstance(self.conn, asyncpg.Pool):
+            await self.conn.close()
 
 
 def _row_to_datetime(value: object) -> datetime:
@@ -48,7 +88,7 @@ def _row_to_datetime(value: object) -> datetime:
     raise TypeError(f"expected datetime, got {type(value).__name__}")
 
 
-async def _ensure_user(conn: asyncpg.Connection, user_id: int | None) -> None:
+async def _ensure_user(conn: PostgresConn, user_id: int | None) -> None:
     """Ensure a Telegram user row exists so FK references can be satisfied.
 
     A User is the sole identity keyed by Telegram ID and is created lazily
@@ -66,7 +106,7 @@ async def _ensure_user(conn: asyncpg.Connection, user_id: int | None) -> None:
 class PostgresUserRepository(UserRepository):
     """Postgres-backed user repository: one row per user, one per role."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, telegram_id: int) -> User | None:
@@ -109,7 +149,7 @@ class PostgresCompanyRepository(CompanyRepository):
     constraint in the schema.
     """
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, company_id: str) -> Company | None:
@@ -150,11 +190,11 @@ class PostgresCompanyRepository(CompanyRepository):
     async def save(self, company: Company) -> None:
         if company.owner_id is not None:
             await self._enforce_one_company_per_owner(company)
-        async with self._conn.transaction():
-            await _ensure_user(self._conn, company.owner_id)
+        async with _transaction(self._conn) as conn:
+            await _ensure_user(conn, company.owner_id)
             for recruiter_id in company.recruiter_ids:
-                await _ensure_user(self._conn, recruiter_id)
-            await self._conn.execute(
+                await _ensure_user(conn, recruiter_id)
+            await conn.execute(
                 """
                 INSERT INTO companies (id, name, description, owner_id)
                 VALUES ($1, $2, $3, $4)
@@ -168,11 +208,11 @@ class PostgresCompanyRepository(CompanyRepository):
                 company.description,
                 company.owner_id,
             )
-            await self._conn.execute(
+            await conn.execute(
                 "DELETE FROM company_recruiters WHERE company_id = $1", company.id
             )
             if company.recruiter_ids:
-                await self._conn.executemany(
+                await conn.executemany(
                     """
                     INSERT INTO company_recruiters (company_id, recruiter_id)
                     VALUES ($1, $2)
@@ -182,13 +222,11 @@ class PostgresCompanyRepository(CompanyRepository):
                 )
 
     async def delete(self, company_id: str) -> None:
-        async with self._conn.transaction():
-            await self._conn.execute(
+        async with _transaction(self._conn) as conn:
+            await conn.execute(
                 "DELETE FROM company_recruiters WHERE company_id = $1", company_id
             )
-            await self._conn.execute(
-                "DELETE FROM companies WHERE id = $1", company_id
-            )
+            await conn.execute("DELETE FROM companies WHERE id = $1", company_id)
 
     async def _build_company(self, row: asyncpg.Record) -> Company:
         recruiter_rows = await self._conn.fetch(
@@ -217,7 +255,7 @@ class PostgresCompanyRepository(CompanyRepository):
 class PostgresJobRepository(JobRepository):
     """Postgres-backed job repository."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, job_id: str) -> Job | None:
@@ -293,7 +331,7 @@ class PostgresJobRepository(JobRepository):
 class PostgresSeekerProfileRepository(SeekerProfileRepository):
     """Postgres-backed seeker profile repository (one row per seeker)."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, seeker_id: int) -> SeekerProfile | None:
@@ -334,7 +372,7 @@ class PostgresSeekerProfileRepository(SeekerProfileRepository):
 class PostgresApplicationRepository(ApplicationRepository):
     """Postgres-backed application repository."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, application_id: str) -> Application | None:
@@ -382,7 +420,7 @@ class PostgresApplicationRepository(ApplicationRepository):
 class PostgresArtifactRepository(ArtifactRepository):
     """Postgres-backed artifact repository."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(self, conn: PostgresConn) -> None:
         self._conn = conn
 
     async def get(self, artifact_id: str) -> Artifact | None:

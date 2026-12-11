@@ -5,7 +5,9 @@ import logging
 
 from arq.connections import RedisSettings, create_pool
 from shared.config import get_settings
-from shared.store import build_store
+from shared.postgres import PostgresStore
+from shared.storage import build_storage
+from shared.store import Store
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler
 
 from .applications import accept, applications, reject, review, shortlist
@@ -47,9 +49,7 @@ from .seekers import (
 logging.basicConfig(level=logging.INFO)
 
 
-def build_application(token: str, redis_url: str) -> Application:
-    store = build_store(redis_url)
-
+def build_application(token: str, store: Store) -> Application:
     app = Application.builder().token(token).build()
     app.bot_data["store"] = store
     app.add_handler(CommandHandler("start", start))
@@ -93,14 +93,25 @@ async def main() -> None:
     settings = get_settings()
     if not settings.telegram_token:
         raise SystemExit("TH_TELEGRAM_TOKEN is not set")
-    app = build_application(settings.telegram_token, settings.redis_url)
+
+    store = await PostgresStore.connect(settings.database_url)
     pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+    app = build_application(settings.telegram_token, store)
     app.bot_data["arq"] = pool
-    await app.initialize()
-    await app.start()
-    assert app.updater is not None
-    await app.updater.start_polling()
-    await asyncio.Event().wait()
+    app.bot_data["storage"] = build_storage(settings)
+    try:
+        await app.initialize()
+        await app.start()
+        assert app.updater is not None
+        await app.updater.start_polling()
+        await asyncio.Event().wait()
+    finally:
+        if app.updater is not None and app.updater.running:
+            await app.updater.stop()
+        await app.stop()
+        await app.shutdown()
+        await pool.close()
+        await store.close()
 
 
 def run() -> None:

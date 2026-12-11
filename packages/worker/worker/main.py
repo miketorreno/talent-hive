@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import cast
 from uuid import uuid4
 
 from ai.factory import build_router
@@ -14,7 +15,8 @@ from domain.profile import SeekerProfile
 from domain.refinement import parse_refinement_goals
 from httpx import AsyncClient
 from shared.config import get_settings
-from shared.store import build_store
+from shared.postgres import PostgresStore
+from shared.store import Store
 
 
 async def _build_context(
@@ -66,7 +68,7 @@ async def generate_artifact(
     transient provider failures redeliver the job automatically.
     """
     settings = get_settings()
-    store = build_store(settings.redis_url)
+    store = cast(Store, ctx["store"])
     artifact_type = ArtifactType(artifact_type_value)
 
     profile = await store.profiles.get(owner_id)
@@ -95,8 +97,22 @@ async def generate_artifact(
     return artifact.id
 
 
+async def startup(ctx: dict[str, object]) -> None:
+    """Open the Postgres store and apply the schema before consuming jobs."""
+    settings = get_settings()
+    ctx["store"] = await PostgresStore.connect(settings.database_url)
+
+
+async def shutdown(ctx: dict[str, object]) -> None:
+    store = ctx.get("store")
+    if isinstance(store, PostgresStore):
+        await store.close()
+
+
 class WorkerSettings:
     """arq entry point: `arq worker.main.WorkerSettings`."""
 
     functions = [generate_artifact]
+    on_startup = startup
+    on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

@@ -33,6 +33,36 @@ def _cover_letter(artifact_id: str, owner_id: int, text: str) -> Artifact:
 
 
 @pytest.mark.asyncio
+async def test_pool_backed_store_roundtrip(pg_pool_store: PostgresStore) -> None:
+    roles = frozenset({Role.EMPLOYER})
+    await pg_pool_store.users.save(User(telegram_id=5, roles=roles))
+    loaded = await pg_pool_store.users.get(5)
+    assert loaded is not None
+    assert loaded.roles == roles
+
+
+@pytest.mark.asyncio
+async def test_pool_backed_company_save_and_delete(
+    pg_pool_store: PostgresStore,
+) -> None:
+    company = Company(
+        id="c1",
+        name="Acme",
+        description="Builds things",
+        owner_id=5,
+        recruiter_ids={6},
+    )
+    await pg_pool_store.companies.save(company)
+
+    loaded = await pg_pool_store.companies.get("c1")
+    assert loaded is not None
+    assert loaded.recruiter_ids == {6}
+
+    await pg_pool_store.companies.delete("c1")
+    assert await pg_pool_store.companies.get("c1") is None
+
+
+@pytest.mark.asyncio
 async def test_unknown_user_is_none(pg_store: PostgresStore) -> None:
     assert await pg_store.users.get(999) is None
 

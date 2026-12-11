@@ -1,8 +1,11 @@
+from io import BytesIO
+
 import pytest
 from _bot_helpers import (
     FakeArq,
     FakeContext,
     FakeDocument,
+    FakeStorage,
     FakeUpdate,
     make_store,
     register_employer,
@@ -382,6 +385,46 @@ async def test_upload_saves_uploaded_artifact() -> None:
     assert owned[0].origin == ArtifactOrigin.USER_UPLOADED
     assert owned[0].storage_key == "FILE42"
     assert "uploaded" in update.effective_chat.messages[-1]
+
+
+@pytest.mark.asyncio
+async def test_upload_stores_document_in_object_storage() -> None:
+    store = make_store()
+    storage = FakeStorage()
+    update = FakeUpdate(
+        1, document=FakeDocument("FILE42", data=b"%PDF-1.7", file_name="cv.pdf")
+    )
+
+    await upload(
+        update,  # type: ignore[arg-type]
+        FakeContext(store, ["resume"], storage=storage),  # type: ignore[arg-type]
+    )
+
+    owned = await store.artifacts.list_by_owner(1)
+    assert len(owned) == 1
+    assert owned[0].storage_key is not None
+    assert owned[0].storage_key.startswith("s3://")
+    assert storage.objects[owned[0].storage_key] == b"%PDF-1.7"
+
+
+@pytest.mark.asyncio
+async def test_artifact_redelivers_s3_document() -> None:
+    store = make_store()
+    key = "s3://talent-hive-test/1/a1/resume.pdf"
+    storage = FakeStorage()
+    storage.objects[key] = b"%PDF-1.7"
+    await store.artifacts.save(_resume_uploaded(id="a1", owner_id=1, key=key))
+    update = FakeUpdate(1)
+
+    await artifact_cmd(
+        update,  # type: ignore[arg-type]
+        FakeContext(store, ["a1"], storage=storage),  # type: ignore[arg-type]
+    )
+
+    assert len(update.effective_chat.documents) == 1
+    document = update.effective_chat.documents[0]
+    assert isinstance(document, BytesIO)
+    assert document.getvalue() == b"%PDF-1.7"
 
 
 @pytest.mark.asyncio
