@@ -48,6 +48,10 @@ _Avoid_: CV, Resume document
 The specific aspects an employer asks the AI to focus on when refining a job description: clarity, inclusivity, and skills emphasis, plus a length target (shorter / keep / longer).
 _Avoid_: Tone, style options
 
+**Cover-letter Preferences**:
+Optional free-text guidance a Job Seeker supplies when generating a cover letter, such as an emphasis or voice to use. It is an input to AI generation, not a persisted domain object.
+_Avoid_: Tone
+
 ## AI Artifact Origins
 
 - **ai_generated**: produced by an LLM provider
