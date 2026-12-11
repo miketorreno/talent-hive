@@ -21,7 +21,7 @@ A vacancy created by an employer for a company, with a title, description, requi
 _Avoid_: Vacancy, job posting, position
 
 **Application**:
-A job seeker's submission to a specific job, tracking that seeker's progress through review (`submitted`, `under_review`, `shortlisted`, `accepted`, `rejected`, `withdrawn`).
+A job seeker's submission to a specific job, tracking that seeker's progress through review (`submitted`, `under_review`, `shortlisted`, `accepted`, `rejected`, `withdrawn`), optionally carrying the cover letter submitted with it.
 _Avoid_: Submission, applicant
 
 **Owner**:
@@ -35,6 +35,10 @@ _Avoid_: Hiring manager (as a role)
 **Artifact**:
 A document that is either AI-generated, user-written, or user-uploaded. Covers cover letters and job descriptions.
 _Avoid_: Document, file
+
+**Cover letter**:
+An Artifact addressed to an Employer about a specific Job, generated from a Job Seeker's Resume and optional Cover-letter Preferences, or written by the Job Seeker. It exists independently of applying and may be attached to an Application for that Job.
+_Avoid_: Letter, motivation letter, cover note
 
 **Resume**:
 A Job Seeker's structured account of their professional background — contact details, summary, work experience, education, skills, projects, certifications, and links. A Job Seeker has exactly one, built and edited in the bot, and it is the source for generated cover letters.
