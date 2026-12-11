@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     database_url: str = "postgresql://talent:hive@localhost:5432/talent_hive"
 
+    # S3-compatible object storage for user-uploaded artifact files. Left empty
+    # means uploads fall back to the Telegram file id (no external storage).
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = "us-east-1"
+    s3_prefix: str = "artifacts"
+
     # AI provider credentials. Left empty means the provider is unavailable.
     groq_api_key: str = ""
     google_ai_api_key: str = ""

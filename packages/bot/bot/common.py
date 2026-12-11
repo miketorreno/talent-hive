@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import cast
 
 from domain.company import Company
+from shared.storage import ArtifactStorage
 from shared.store import Store
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -10,6 +11,10 @@ from telegram.ext import ContextTypes
 
 def get_store(context: ContextTypes.DEFAULT_TYPE) -> Store | None:
     return cast(Store | None, context.bot_data.get("store"))
+
+
+def get_storage(context: ContextTypes.DEFAULT_TYPE) -> ArtifactStorage | None:
+    return cast(ArtifactStorage | None, context.bot_data.get("storage"))
 
 
 def user_id(update: Update) -> int:

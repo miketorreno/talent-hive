@@ -1,17 +1,21 @@
+# syntax=docker/dockerfile:1
 FROM python:3.12-slim AS builder
 
-RUN pip install --no-cache-dir poetry==1.8.5
+ENV PIP_NO_CACHE_DIR=1 \
+    POETRY_NO_INTERACTION=1 \
+    POETRY_VIRTUALENVS_CREATE=false \
+    VIRTUAL_ENV="/opt/venv" \
+    PATH="/opt/venv/bin:$PATH"
+
+RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir poetry==2.4.2
 
 WORKDIR /app
 
-COPY packages/domain/pyproject.toml packages/domain/poetry.lock* packages/domain/
-COPY packages/shared/pyproject.toml packages/shared/poetry.lock* packages/shared/
-COPY packages/bot/pyproject.toml packages/bot/poetry.lock* packages/bot/
-COPY pyproject.toml poetry.lock* ./
+COPY packages/domain/ ./packages/domain/
+COPY packages/shared/ ./packages/shared/
+COPY packages/bot/ ./packages/bot/
 
-RUN cd packages/bot && poetry export -f requirements.txt --without-hashes -o /tmp/requirements.txt
-
-RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements.txt
+RUN cd packages/bot && poetry install --no-root --only main
 
 # --- runtime ---------------------------------------------------------------
 
@@ -19,11 +23,12 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY --from=builder /install /usr/local
-COPY packages/domain/ packages/domain/
-COPY packages/shared/ packages/shared/
-COPY packages/bot/ packages/bot/
+COPY --from=builder /opt/venv /opt/venv
+COPY packages/domain/ ./packages/domain/
+COPY packages/shared/ ./packages/shared/
+COPY packages/bot/ ./packages/bot/
 
+ENV PATH="/opt/venv/bin:$PATH"
 ENV PYTHONPATH="/app/packages/domain:/app/packages/shared:/app/packages/bot"
 
 CMD ["python", "-m", "bot.main"]

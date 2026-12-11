@@ -56,7 +56,7 @@ class FakeRedis:
 class FakeChat:
     def __init__(self) -> None:
         self.messages: list[str] = []
-        self.documents: list[str] = []
+        self.documents: list[object] = []
         self.last_reply_markup: object | None = None
 
     async def send_message(self, text: str, **kwargs: object) -> None:
@@ -64,7 +64,7 @@ class FakeChat:
         if "reply_markup" in kwargs:
             self.last_reply_markup = kwargs["reply_markup"]
 
-    async def send_document(self, document: str, **_: object) -> None:
+    async def send_document(self, document: object, **_: object) -> None:
         self.documents.append(document)
 
 
@@ -73,9 +73,46 @@ class FakeUser:
         self.id = user_id
 
 
+class FakeDownloadedFile:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    async def download_as_bytearray(self) -> bytearray:
+        return bytearray(self._data)
+
+
 class FakeDocument:
-    def __init__(self, file_id: str) -> None:
+    def __init__(
+        self,
+        file_id: str,
+        data: bytes = b"uploaded-bytes",
+        file_name: str | None = "resume.pdf",
+        mime_type: str | None = "application/pdf",
+    ) -> None:
         self.file_id = file_id
+        self._data = data
+        self.file_name = file_name
+        self.mime_type = mime_type
+
+    async def get_file(self) -> FakeDownloadedFile:
+        return FakeDownloadedFile(self._data)
+
+
+class FakeStorage:
+    """In-memory stand-in for S3 artifact storage."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    async def put(
+        self, key: str, data: bytes, content_type: str = "application/octet-stream"
+    ) -> str:
+        storage_key = f"s3://talent-hive-test/{key}"
+        self.objects[storage_key] = data
+        return storage_key
+
+    async def get(self, storage_key: str) -> bytes:
+        return self.objects[storage_key]
 
 
 class FakeMessage:
@@ -130,10 +167,13 @@ class FakeContext:
         store: Store,
         args: list[str] | None = None,
         arq: FakeArq | None = None,
+        storage: FakeStorage | None = None,
     ) -> None:
         self.bot_data: dict[str, object] = {"store": store}
         if arq is not None:
             self.bot_data["arq"] = arq
+        if storage is not None:
+            self.bot_data["storage"] = storage
         self.args = args or []
 
 

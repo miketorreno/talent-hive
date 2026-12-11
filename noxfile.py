@@ -21,6 +21,7 @@ RUNTIME_DEPS = [
     "httpx",
     "python-telegram-bot",
     "arq",
+    "boto3",
 ]
 
 

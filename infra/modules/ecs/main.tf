@@ -280,6 +280,7 @@ resource "aws_ecs_task_definition" "bot" {
     environment = [
       { name = "TH_REDIS_URL", value = var.redis_url },
       { name = "TH_S3_BUCKET", value = var.s3_bucket_name },
+      { name = "TH_S3_REGION", value = data.aws_region.current.name },
       { name = "TH_COVER_LETTER_PROVIDER", value = "auto" },
       { name = "TH_RESUME_PROVIDER", value = "auto" },
       { name = "TH_JOB_DESCRIPTION_PROVIDER", value = "auto" },
@@ -320,6 +321,7 @@ resource "aws_ecs_task_definition" "worker" {
     environment = [
       { name = "TH_REDIS_URL", value = var.redis_url },
       { name = "TH_S3_BUCKET", value = var.s3_bucket_name },
+      { name = "TH_S3_REGION", value = data.aws_region.current.name },
       { name = "TH_COVER_LETTER_PROVIDER", value = "auto" },
       { name = "TH_RESUME_PROVIDER", value = "auto" },
       { name = "TH_JOB_DESCRIPTION_PROVIDER", value = "auto" },

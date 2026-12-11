@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 from typing import cast
 from uuid import uuid4
 
@@ -11,7 +12,14 @@ from domain.job import JobStatus
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from .common import get_store, require_company, require_employer, require_seeker, user_id
+from .common import (
+    get_storage,
+    get_store,
+    require_company,
+    require_employer,
+    require_seeker,
+    user_id,
+)
 
 _TYPE_CHOICES = ", ".join(t.value for t in ArtifactType)
 
@@ -192,6 +200,17 @@ async def artifact(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if stored.origin == ArtifactOrigin.USER_UPLOADED:
         assert stored.storage_key is not None
+        storage = get_storage(context)
+        if storage is not None and stored.storage_key.startswith("s3://"):
+            data = await storage.get(stored.storage_key)
+            filename = stored.storage_key.rsplit("/", 1)[-1]
+            await update.effective_chat.send_document(
+                BytesIO(data),
+                filename=filename,
+                caption=f"{stored.type.value} artifact",
+            )
+            return
+        # No bucket configured: the key is a Telegram file id, redeliverable as-is.
         await update.effective_chat.send_document(
             stored.storage_key, caption=f"{stored.type.value} artifact"
         )
@@ -251,12 +270,25 @@ async def upload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Attach a document to your /upload message."
         )
         return
+    artifact_id = uuid4().hex[:8]
+    storage = get_storage(context)
+    storage_key = document.file_id
+    if storage is not None:
+        telegram_file = await document.get_file()
+        data = bytes(await telegram_file.download_as_bytearray())
+        filename = document.file_name or f"{artifact_type.value}.bin"
+        storage_key = await storage.put(
+            f"{user_id(update)}/{artifact_id}/{filename}",
+            data,
+            document.mime_type or "application/octet-stream",
+        )
+
     stored = Artifact(
-        id=uuid4().hex[:8],
+        id=artifact_id,
         type=artifact_type,
         owner_id=user_id(update),
         origin=ArtifactOrigin.USER_UPLOADED,
-        storage_key=document.file_id,
+        storage_key=storage_key,
     )
     store = get_store(context)
     assert store is not None

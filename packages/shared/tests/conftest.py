@@ -4,12 +4,15 @@ import os
 from collections.abc import AsyncGenerator
 
 import asyncpg
+import pytest
 import pytest_asyncio
 from shared.postgres import PostgresStore
 from shared.postgres.schema import apply_schema
+from shared.postgres.types import PostgresConn
 
 TEST_DATABASE_URL = os.environ.get(
-    "TH_TEST_DATABASE_URL", "postgresql://postgres@localhost:54329/talent_hive_test"
+    "TH_TEST_DATABASE_URL",
+    "postgresql://talent:hive@localhost:5432/talent_hive_test",
 )
 
 
@@ -23,8 +26,6 @@ async def pg_store() -> AsyncGenerator[PostgresStore, None]:
     try:
         conn = await asyncpg.connect(TEST_DATABASE_URL)
     except (asyncpg.PostgresError, OSError):
-        import pytest
-
         pytest.skip("no Postgres available for integration tests")
         raise
 
@@ -37,7 +38,23 @@ async def pg_store() -> AsyncGenerator[PostgresStore, None]:
         await conn.close()
 
 
-async def _truncate_all(conn: asyncpg.Connection) -> None:
+@pytest_asyncio.fixture
+async def pg_pool_store() -> AsyncGenerator[PostgresStore, None]:
+    """A pool-backed store, exercising the same path the running app uses."""
+    try:
+        store = await PostgresStore.connect(TEST_DATABASE_URL)
+    except (asyncpg.PostgresError, OSError):
+        pytest.skip("no Postgres available for integration tests")
+        raise
+
+    await _truncate_all(store.conn)
+    try:
+        yield store
+    finally:
+        await store.close()
+
+
+async def _truncate_all(conn: PostgresConn) -> None:
     tables = [
         "user_roles",
         "company_recruiters",
